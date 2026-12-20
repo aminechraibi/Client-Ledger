@@ -169,45 +169,61 @@ jobs:
         id: release_gate
         env:
           HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
-          HAS_STORE_PASS: ${{ secrets.STORE_PASSWORD != '' || secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+          HAS_STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+          HAS_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS != '' }}
+          HAS_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD != '' }}
         run: |
           TAG="${{ steps.app_version.outputs.tag }}"
-          if git ls-remote --tags origin "refs/tags/${TAG}" | grep -q "refs/tags/${TAG}$"; then
-            echo "skip_release=true" >> "$GITHUB_OUTPUT"
-            echo "Tag ${TAG} already exists on origin; skipping duplicate GitHub Release."
-          else
-            echo "skip_release=false" >> "$GITHUB_OUTPUT"
+
+          MISSING=""
+          [ "$HAS_KEYSTORE" != "true" ] && MISSING="$MISSING ANDROID_KEYSTORE_BASE64"
+          [ "$HAS_STORE_PASS" != "true" ] && MISSING="$MISSING ANDROID_KEYSTORE_PASSWORD"
+          [ "$HAS_KEY_ALIAS" != "true" ] && MISSING="$MISSING ANDROID_KEY_ALIAS"
+          [ "$HAS_KEY_PASS" != "true" ] && MISSING="$MISSING ANDROID_KEY_PASSWORD"
+
+          if [ -n "$MISSING" ]; then
+            echo "::error::Missing required GitHub Secrets:${MISSING}. Configure them in Settings -> Secrets and variables -> Actions."
+            exit 1
           fi
 
-          if [ "$HAS_KEYSTORE" = "true" ] && [ "$HAS_STORE_PASS" = "true" ]; then
-            echo "has_secrets=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_secrets=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Release signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD / STORE_PASSWORD) not configured; skipping signed release publishing."
+          if git ls-remote --tags origin "refs/tags/${TAG}" | grep -q "refs/tags/${TAG}$"; then
+            echo "::error::Tag ${TAG} already exists on origin, so no new release was created. Bump versionName/versionCode in app/build.gradle.kts or delete tag ${TAG} first."
+            exit 1
           fi
+
+          echo "All 4 signing secrets and tag ${TAG} verified; proceeding with signed release."
 
       - name: Restore & Verify Release Keystore
-        if: steps.release_gate.outputs.skip_release == 'false' && steps.release_gate.outputs.has_secrets == 'true'
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          STORE_PASS: ${{ secrets.STORE_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           KEYSTORE_FILE="${{ runner.temp }}/release-keystore.jks"
           echo "$ANDROID_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > "$KEYSTORE_FILE"
 
-          if ! keytool -list -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASS" -alias "upload" > /dev/null 2>&1; then
-            echo "::error::Keystore must contain alias 'upload' to match app/build.gradle.kts signingConfigs.release."
+          if ! keytool -list -keystore "$KEYSTORE_FILE" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" > /dev/null 2>&1; then
+            echo "::error::ANDROID_KEY_ALIAS was not found in ANDROID_KEYSTORE_BASE64 or ANDROID_KEYSTORE_PASSWORD is invalid."
             exit 1
           fi
 
+          if [ "$ANDROID_KEY_ALIAS" != "upload" ]; then
+            keytool -changealias \
+              -keystore "$KEYSTORE_FILE" \
+              -storepass "$ANDROID_KEYSTORE_PASSWORD" \
+              -alias "$ANDROID_KEY_ALIAS" \
+              -destalias "upload" \
+              -keypass "$ANDROID_KEY_PASSWORD"
+          fi
+
           echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
-          echo "Verified release keystore alias: upload"
+          echo "Verified release keystore from GitHub Secrets."
 
       - name: Assemble Signed Release APK
-        if: steps.release_gate.outputs.skip_release == 'false' && steps.release_gate.outputs.has_secrets == 'true'
         env:
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.ANDROID_KEY_PASSWORD || secrets.STORE_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           GRADLE_CMD="./gradlew"
           if [ ! -f "./gradlew" ] || [ ! -f "gradle/wrapper/gradle-wrapper.jar" ]; then
@@ -228,7 +244,6 @@ jobs:
           exit 1
 
       - name: Verify Signed APK, No API Keys & Generate SHA-256 Checksum
-        if: steps.release_gate.outputs.skip_release == 'false' && steps.release_gate.outputs.has_secrets == 'true'
         id: apk_output
         run: |
           APK_SOURCE=$(find app/build/outputs/apk/release -name "*.apk" | head -n1)
@@ -266,7 +281,6 @@ jobs:
           echo "sha_path=${OUT_APK}.sha256" >> "$GITHUB_OUTPUT"
 
       - name: Upload Release APK Artifact
-        if: steps.release_gate.outputs.skip_release == 'false' && steps.release_gate.outputs.has_secrets == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: client-ledger-v${{ steps.app_version.outputs.version_name }}
@@ -276,11 +290,11 @@ jobs:
           retention-days: 30
 
       - name: Create Git Tag & Publish GitHub Release
-        if: steps.release_gate.outputs.skip_release == 'false' && steps.release_gate.outputs.has_secrets == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.app_version.outputs.tag }}
           name: Client Ledger ${{ steps.app_version.outputs.tag }}
+          fail_on_unmatched_files: true
           files: |
             ${{ steps.apk_output.outputs.apk_path }}
             ${{ steps.apk_output.outputs.sha_path }}
@@ -297,6 +311,14 @@ jobs:
             Verify integrity with `sha256sum -c client-ledger-v${{ steps.app_version.outputs.version_name }}-release.apk.sha256`.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify GitHub Release Was Published
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.app_version.outputs.tag }}"
+          gh release view "$TAG" --repo "${{ github.repository }}" > /dev/null
+          echo "Verified GitHub Release exists for tag ${TAG}."
 
       - name: Cleanup Temporary Keystore
         if: always()
