@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">Client Ledger</string>
+    <string name="dashboard_title">Client Ledger Dashboard</string>
+    <string name="clients_title">Client Ledger Accounts</string>
+    <string name="ledger_title">General Ledger</string>
+    <string name="settings_title">Settings</string>
+    <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_clients">Clients</string>
+    <string name="nav_ledger">Ledger</string>
+    <string name="search_client_hint">Search client name…</string>
+    <string name="i_owe_total">I OWE TOTAL</string>
+    <string name="owed_to_me">OWED TO ME</string>
+    <string name="net_custody_balance">Net Custody Balance</string>
+    <string name="recent_operations">Recent Operations</string>
+    <string name="status_i_owe_them">I owe them</string>
+    <string name="status_they_owe_me">They owe me</string>
+    <string name="status_settled">Settled</string>
+    <string name="support_title">Support</string>
+    <string name="support_message">Found this useful? A coffee goes a long way ☕</string>
+    <string name="support_kofi_button">Buy Me a Coffee</string>
+    <string name="support_kofi_url">https://ko-fi.com/P5P21ZQGK2</string>
+</resources>
